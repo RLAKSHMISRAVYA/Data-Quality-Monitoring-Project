@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Data Quality Monitoring System Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-6 border-b border-slate-800">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+          Data Quality Monitoring System
+        </h1>
+        <p id="run-subtitle" class="text-sm text-slate-400 mt-1">
+          Pipeline: orders_pipeline | Run: 20261219T124100Z
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <span id="status-badge" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+          FAIL (5 of 9 checks)
+        </span>
+        <label class="cursor-pointer inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition">
+          Load Custom CSV
+          <input id="csv-upload" type="file" accept=".csv" class="hidden" />
+        </label>
+        <button id="export-json" class="inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+          Export JSON Report
+        </button>
+      </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Rows Scanned</p>
+        <p id="kpi-rows" class="text-3xl font-bold text-white mt-2">5</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Quarantined Rows</p>
+        <p id="kpi-quarantined" class="text-3xl font-bold text-rose-400 mt-2">3</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Checks Passed</p>
+        <p id="kpi-passed" class="text-3xl font-bold text-emerald-400 mt-2">4 / 9</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Checks Failed</p>
+        <p id="kpi-failed" class="text-3xl font-bold text-amber-400 mt-2">5 / 9</p>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-base font-semibold text-white mb-4">Check Status Overview</h2>
+        <div class="h-64 flex items-center justify-center">
+          <canvas id="statusChart"></canvas>
+        </div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-base font-semibold text-white mb-4">Issues by Category</h2>
+        <div class="h-64">
+          <canvas id="categoryChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Checks Table -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl mt-6 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800">
+        <h2 class="text-base font-semibold text-white">Validation Rule Results</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-800/70 text-slate-300 uppercase text-xs">
+            <tr>
+              <th class="px-5 py-3">Check</th>
+              <th class="px-5 py-3">Status</th>
+              <th class="px-5 py-3">Details</th>
+            </tr>
+          </thead>
+          <tbody id="checks-tbody" class="divide-y divide-slate-800"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Quarantined Records Table -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl mt-6 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800">
+        <h2 class="text-base font-semibold text-white">Quarantined Records</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-800/70 text-slate-300 uppercase text-xs">
+            <tr>
+              <th class="px-5 py-3">order_id</th>
+              <th class="px-5 py-3">customer_id</th>
+              <th class="px-5 py-3">amount</th>
+              <th class="px-5 py-3">status</th>
+              <th class="px-5 py-3">created_at</th>
+              <th class="px-5 py-3">Reason</th>
+            </tr>
+          </thead>
+          <tbody id="quarantine-tbody" class="divide-y divide-slate-800"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const ALLOWED_STATUSES = ["PENDING", "PAID", "SHIPPED", "CANCELLED"];
+
+    const defaultReport = {
+      dataset: "orders_pipeline",
+      run_timestamp_utc: "20261219T124100Z",
+      row_count: 5,
+      quarantined_rows: 3,
+      findings: [
+        { check: "schema_required_columns", passed: true, details: "All required columns present" },
+        { check: "uniqueness", passed: false, details: "1 duplicate rows on ['order_id']" },
+        { check: "not_null:order_id", passed: true, details: "0/5 nulls (0.0%, threshold 5.0%)" },
+        { check: "not_null:customer_id", passed: false, details: "1/5 nulls (20.0%, threshold 5.0%)" },
+        { check: "not_null:amount", passed: true, details: "0/5 nulls (0.0%, threshold 5.0%)" },
+        { check: "not_null:created_at", passed: true, details: "0/5 nulls (0.0%, threshold 5.0%)" },
+        { check: "range:amount", passed: false, details: "1 rows outside {'min': 0.01, 'max': 1000000.0}" },
+        { check: "allowed_values:status", passed: false, details: "1 rows not in ['PENDING', 'PAID', 'SHIPPED', 'CANCELLED']" },
+        { check: "freshness:created_at", passed: false, details: "1 rows older than 48h or unparseable" }
+      ],
+      categories: {
+        "Uniqueness": 1,
+        "Completeness/Nulls": 1,
+        "Range Validity": 1,
+        "Allowed Values": 1,
+        "Freshness": 1
+      },
+      quarantined: [
+        {
+          order_id: "1002",
+          customer_id: "C11",
+          amount: "89.00",
+          status: "PENDING",
+          created_at: "2026-12-19T11:00:00Z",
+          reason: "Duplicate order_id"
+        },
+        {
+          order_id: "1003",
+          customer_id: "(null)",
+          amount: "520.00",
+          status: "SHIPPED",
+          created_at: "2026-12-19T09:30:00Z",
+          reason: "Null customer_id"
+        },
+        {
+          order_id: "1004",
+          customer_id: "C14",
+          amount: "-15.00",
+          status: "UNKNOWN",
+          created_at: "2026-12-10T08:00:00Z",
+          reason: "Amount out of range; Invalid status; Stale timestamp (>48h)"
+        }
+      ]
+    };
+
+    let currentReport = defaultReport;
+    let statusChart = null;
+    let categoryChart = null;
+
+    function renderReport(report) {
+      currentReport = report;
+      const passedCount = report.findings.filter(f => f.passed).length;
+      const failedCount = report.findings.length - passedCount;
+
+      document.getElementById("run-subtitle").textContent =
+        `Pipeline: ${report.dataset} | Run: ${report.run_timestamp_utc}`;
+      document.getElementById("kpi-rows").textContent = report.row_count;
+      document.getElementById("kpi-quarantined").textContent = report.quarantined_rows;
+      document.getElementById("kpi-passed").textContent = `${passedCount} / ${report.findings.length}`;
+      document.getElementById("kpi-failed").textContent = `${failedCount} / ${report.findings.length}`;
+
+      const badge = document.getElementById("status-badge");
+      if (failedCount === 0) {
+        badge.textContent = `PASS (${passedCount} of ${report.findings.length} checks)`;
+        badge.className = "inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+      } else {
+        badge.textContent = `FAIL (${failedCount} of ${report.findings.length} checks)`;
+        badge.className = "inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40";
+      }
+
+      // Render Checks Table
+      const checksBody = document.getElementById("checks-tbody");
+      checksBody.innerHTML = report.findings.map(item => `
+        <tr class="hover:bg-slate-800/40">
+          <td class="px-5 py-3 font-mono text-slate-200">${item.check}</td>
+          <td class="px-5 py-3">
+            <span class="px-2 py-0.5 rounded text-xs font-semibold ${
+              item.passed
+                ? "bg-emerald-500/20 text-emerald-300"
+                : "bg-rose-500/20 text-rose-300"
+            }">${item.passed ? "PASS" : "FAIL"}</span>
+          </td>
+          <td class="px-5 py-3 text-slate-300">${item.details}</td>
+        </tr>
+      `).join("");
+
+      // Render Quarantine Table
+      const qBody = document.getElementById("quarantine-tbody");
+      if (!report.quarantined.length) {
+        qBody.innerHTML = `<tr><td colspan="6" class="px-5 py-4 text-center text-slate-400">No quarantined records.</td></tr>`;
+      } else {
+        qBody.innerHTML = report.quarantined.map(r => `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-5 py-3 font-mono">${r.order_id}</td>
+            <td class="px-5 py-3 ${r.customer_id === "(null)" ? "text-rose-400 font-semibold" : ""}">${r.customer_id}</td>
+            <td class="px-5 py-3">${r.amount}</td>
+            <td class="px-5 py-3">${r.status}</td>
+            <td class="px-5 py-3 text-slate-400">${r.created_at}</td>
+            <td class="px-5 py-3 text-amber-300">${r.reason}</td>
+          </tr>
+        `).join("");
+      }
+
+      // Render Status Chart
+      if (statusChart) statusChart.destroy();
+      statusChart = new Chart(document.getElementById("statusChart"), {
+        type: "doughnut",
+        data: {
+          labels: ["Passed", "Failed"],
+          datasets: [{
+            data: [passedCount, failedCount],
+            backgroundColor: ["#10b981", "#f43f5e"],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: "#cbd5e1" } }
+          }
+        }
+      });
+
+      // Render Category Chart
+      if (categoryChart) categoryChart.destroy();
+      categoryChart = new Chart(document.getElementById("categoryChart"), {
+        type: "bar",
+        data: {
+          labels: Object.keys(report.categories),
+          datasets: [{
+            label: "Violations",
+            data: Object.values(report.categories),
+            backgroundColor: "#6366f1",
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false }
+          },
+          scales: {
+            x: { ticks: { color: "#cbd5e1" }, grid: { color: "#1e293b" } },
+            y: { beginAtZero: true, ticks: { stepSize: 1, color: "#cbd5e1" }, grid: { color: "#1e293b" } }
+          }
+        }
+      });
+    }
+
+    // Export JSON
+    document.getElementById("export-json").addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(currentReport, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `dq_report_${currentReport.run_timestamp_utc}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Live CSV Upload Scanner
+    document.getElementById("csv-upload").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      const lines = text.trim().split(/\r?\n/);
+      if (lines.length < 2) return;
+
+      const headers = lines[0].split(",").map(h => h.trim());
+      const rows = lines.slice(1).map(line => {
+        const vals = line.split(",");
+        const obj = {};
+        headers.forEach((h, i) => obj[h] = (vals[i] ?? "").trim());
+        return obj;
+      });
+
+      const required = ["order_id", "customer_id", "amount", "status", "created_at"];
+      const missing = required.filter(c => !headers.includes(c));
+
+      const seen = new Set();
+      let dups = 0, nullCust = 0, badRange = 0, badStatus = 0, stale = 0;
+      const quarantined = [];
+      const now = Date.now();
+
+      rows.forEach(r => {
+        const reasons = [];
+        if (seen.has(r.order_id)) { dups++; reasons.push("Duplicate order_id"); }
+        seen.add(r.order_id);
+
+        if (!r.customer_id) { nullCust++; reasons.push("Null customer_id"); }
+        const amt = parseFloat(r.amount);
+        if (isNaN(amt) || amt < 0.01 || amt > 1000000) { badRange++; reasons.push("Amount out of range"); }
+        if (!ALLOWED_STATUSES.includes(r.status)) { badStatus++; reasons.push("Invalid status"); }
+
+        const ts = Date.parse(r.created_at);
+        if (isNaN(ts) || (now - ts) / 36e5 > 48) { stale++; reasons.push("Stale timestamp (>48h)"); }
+
+        if (reasons.length) {
+          quarantined.push({
+            order_id: r.order_id || "(null)",
+            customer_id: r.customer_id || "(null)",
+            amount: r.amount || "(null)",
+            status: r.status || "(null)",
+            created_at: r.created_at || "(null)",
+            reason: reasons.join("; ")
+          });
+        }
+      });
+
+      const runTs = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+      const nullRate = (nullCust / Math.max(rows.length, 1)) * 100;
+
+      renderReport({
+        dataset: file.name,
+        run_timestamp_utc: runTs,
+        row_count: rows.length,
+        quarantined_rows: quarantined.length,
+        findings: [
+          { check: "schema_required_columns", passed: missing.length === 0, details: missing.length ? `Missing: ${missing.join(", ")}` : "All required columns present" },
+          { check: "uniqueness", passed: dups === 0, details: `${dups} duplicate rows on ['order_id']` },
+          { check: "not_null:order_id", passed: rows.every(r => r.order_id), details: "Checked order_id completeness" },
+          { check: "not_null:customer_id", passed: nullRate <= 5, details: `${nullCust}/${rows.length} nulls (${nullRate.toFixed(1)}%, threshold 5.0%)` },
+          { check: "not_null:amount", passed: rows.every(r => r.amount), details: "Checked amount completeness" },
+          { check: "not_null:created_at", passed: rows.every(r => r.created_at), details: "Checked created_at completeness" },
+          { check: "range:amount", passed: badRange === 0, details: `${badRange} rows outside {'min': 0.01, 'max': 1000000.0}` },
+          { check: "allowed_values:status", passed: badStatus === 0, details: `${badStatus} rows not in ['PENDING', 'PAID', 'SHIPPED', 'CANCELLED']` },
+          { check: "freshness:created_at", passed: stale === 0, details: `${stale} rows older than 48h or unparseable` }
+        ],
+        categories: {
+          "Uniqueness": dups,
+          "Completeness/Nulls": nullCust,
+          "Range Validity": badRange,
+          "Allowed Values": badStatus,
+          "Freshness": stale
+        },
+        quarantined
+      });
+    });
+
+    renderReport(defaultReport);
+  </script>
+</body>
+</html>
